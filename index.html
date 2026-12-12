@@ -1,0 +1,2173 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TOKO-DEWI - Belanja Online</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+  <!-- Firebase SDK (Compat untuk Single HTML File) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+  <style>
+    [x-cloak] { display: none !important; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @media print {
+      body * { visibility: hidden !important; }
+      body.print-mode-receipt #printable-receipt,
+      body.print-mode-receipt #printable-receipt * { visibility: visible !important; }
+      body.print-mode-receipt #printable-receipt {
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 58mm !important;
+        padding: 4mm !important;
+        margin: 0 !important;
+        background: #fff !important;
+        color: #000 !important;
+        font-family: 'Courier New', monospace !important;
+        font-size: 11px !important;
+        line-height: 1.35 !important;
+        border: none !important;
+        box-shadow: none !important;
+      }
+      body.print-mode-report #printable-report,
+      body.print-mode-report #printable-report * { visibility: visible !important; }
+      body.print-mode-report #printable-report {
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 100% !important;
+        padding: 10mm !important;
+        margin: 0 !important;
+        background: #fff !important;
+        color: #000 !important;
+        border: none !important;
+        box-shadow: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-gray-100 text-gray-800 pb-24 font-sans" x-data="tokoApp()" x-init="initDatabase()">
+
+  <!-- Top Navigation & Mode Switcher -->
+  <header class="bg-emerald-600 text-white sticky top-0 z-30 shadow-md">
+    <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <div class="bg-white text-emerald-600 w-9 h-9 rounded-lg flex items-center justify-center font-bold shadow-sm">
+          <i class="fas fa-store text-lg"></i>
+        </div>
+        <div>
+          <h1 class="font-bold text-base sm:text-lg leading-tight" x-text="config.namaToko"></h1>
+          <p class="text-[11px] text-emerald-100 flex items-center gap-1.5">
+            <span>Buka 07.00 - 21.00</span>
+            <span class="bg-emerald-800/80 px-1.5 py-0.2 rounded text-[10px] flex items-center gap-1">
+              <i class="fas" :class="dbConnected ? 'fa-fire text-amber-300' : 'fa-database text-gray-300'"></i>
+              <span x-text="syncing ? 'Menyimpan...' : (dbConnected ? 'Firebase Live' : 'Mode Lokal')"></span>
+            </span>
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <!-- Switch Mode Pelanggan / Kasir / Admin -->
+        <div class="flex bg-emerald-800/80 p-0.5 rounded-lg border border-emerald-500/40 text-xs">
+          <button @click="mode = 'shop'" 
+                  :class="mode === 'shop' ? 'bg-white text-emerald-700 font-bold shadow-sm' : 'text-emerald-100 hover:text-white'"
+                  class="px-2.5 py-1 rounded-md transition flex items-center gap-1">
+            <i class="fas fa-shopping-bag"></i>
+            <span>Toko</span>
+          </button>
+          <button @click="mode = 'pos'" 
+                  :class="mode === 'pos' ? 'bg-white text-emerald-700 font-bold shadow-sm' : 'text-emerald-100 hover:text-white'"
+                  class="px-2.5 py-1 rounded-md transition flex items-center gap-1">
+            <i class="fas fa-cash-register"></i>
+            <span>Kasir</span>
+          </button>
+          <button @click="mode = 'admin'" 
+                  :class="mode === 'admin' ? 'bg-white text-emerald-700 font-bold shadow-sm' : 'text-emerald-100 hover:text-white'"
+                  class="px-2.5 py-1 rounded-md transition flex items-center gap-1">
+            <i class="fas fa-user-cog"></i>
+            <span>Admin</span>
+          </button>
+        </div>
+
+        <!-- Tombol Keranjang (Hanya di Mode Toko) -->
+        <button x-show="mode === 'shop'" @click="openCart = true" class="relative bg-emerald-700 p-2.5 rounded-full hover:bg-emerald-800 transition">
+          <i class="fas fa-shopping-basket text-base"></i>
+          <span x-show="totalQty > 0" x-text="totalQty" class="absolute -top-1 -right-1 bg-amber-400 text-gray-900 text-xs font-bold w-5 h-5 rounded-full flex items-center justify-center shadow"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Bar Pencarian & Kategori (Mode Toko) -->
+    <div x-show="mode === 'shop'" class="bg-white text-gray-800 px-4 py-2.5 border-b shadow-sm">
+      <div class="max-w-3xl mx-auto">
+        <div class="flex gap-2 mb-2">
+          <div class="relative flex-1">
+            <i class="fas fa-search absolute left-3 top-2.5 text-gray-400 text-sm"></i>
+            <input type="text" x-model="search" placeholder="Cari nama barang atau scan barcode..." 
+                   class="w-full pl-9 pr-8 py-2 bg-gray-100 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            <button x-show="search" @click="search = ''" class="absolute right-2.5 top-2.5 text-gray-400 hover:text-gray-600 text-xs">
+              <i class="fas fa-times-circle"></i>
+            </button>
+          </div>
+          <button type="button" @click="openBarcodeModal('shop')" title="Scan Barcode Barang"
+                  class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5 shadow-sm transition">
+            <i class="fas fa-barcode"></i>
+            <span class="hidden sm:inline text-xs">Scan</span>
+          </button>
+        </div>
+        <div class="flex gap-2 overflow-x-auto no-scrollbar py-0.5">
+          <button @click="selectedCategory = 'Semua'" 
+                  :class="selectedCategory === 'Semua' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'"
+                  class="px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition">Semua</button>
+          <template x-for="cat in categories" :key="cat">
+            <button @click="selectedCategory = cat" 
+                    :class="selectedCategory === cat ? 'bg-emerald-600 text-white shadow-sm' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'"
+                    class="px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition" x-text="cat"></button>
+          </template>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== MODE PELANGGAN (KATALOG) ==================== -->
+  <main x-show="mode === 'shop'" class="max-w-3xl mx-auto p-4">
+    <!-- Info Promo Singkat -->
+    <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4 flex items-center gap-3 text-xs text-amber-900">
+      <i class="fas fa-motorcycle text-amber-600 text-lg"></i>
+      <div>
+        <span class="font-bold">Gratis Ongkir</span> untuk belanja minimal Rp 50.000 (radius 2 km dari toko).
+      </div>
+    </div>
+
+    <!-- Grid Produk -->
+    <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+      <template x-for="item in filteredProducts" :key="item.id">
+        <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden flex flex-col justify-between hover:shadow-md transition">
+          <div>
+            <div class="h-32 bg-gradient-to-br from-gray-50 to-gray-100 relative flex items-center justify-center overflow-hidden">
+              <template x-if="item.gambar">
+                <img :src="item.gambar" :alt="item.nama" @error="item.gambar = ''" class="w-full h-full object-cover">
+              </template>
+              <template x-if="!item.gambar">
+                <span class="text-4xl" x-text="item.ikon"></span>
+              </template>
+              <span class="absolute top-2 left-2 bg-gray-800/70 text-white text-[10px] px-2 py-0.5 rounded-md" x-text="item.kategori"></span>
+              <span x-show="item.stok <= 0" class="absolute inset-0 bg-white/85 flex items-center justify-center font-bold text-red-600 text-xs">STOK HABIS</span>
+            </div>
+            <div class="p-3">
+              <h3 class="font-semibold text-sm text-gray-800 line-clamp-2 leading-snug" x-text="item.nama"></h3>
+              <p class="text-[11px] text-gray-400 mt-0.5 font-mono" x-show="item.barcode" x-text="'#' + item.barcode"></p>
+              <p class="text-xs text-gray-400 mt-0.5" x-text="item.satuan + ' • Sisa: ' + item.stok"></p>
+              <p class="font-bold text-emerald-600 text-sm mt-1.5" x-text="formatRupiah(item.harga)"></p>
+            </div>
+          </div>
+
+          <div class="px-3 pb-3">
+            <template x-if="getItemQty(item.id) === 0">
+              <button @click="addToCart(item)" :disabled="item.stok <= 0"
+                      class="w-full py-1.5 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1"
+                      :class="item.stok > 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-600 hover:bg-emerald-600 hover:text-white' : 'bg-gray-100 text-gray-400 cursor-not-allowed'">
+                <i class="fas fa-plus"></i> Tambah
+              </button>
+            </template>
+            <template x-if="getItemQty(item.id) > 0">
+              <div class="flex items-center justify-between bg-emerald-50 border border-emerald-600 rounded-lg px-2 py-1">
+                <button @click="updateQty(item.id, -1)" class="w-6 h-6 bg-white rounded text-emerald-700 font-bold shadow-sm hover:bg-gray-50">-</button>
+                <span class="font-bold text-sm text-emerald-800" x-text="getItemQty(item.id)"></span>
+                <button @click="updateQty(item.id, 1)" :disabled="getItemQty(item.id) >= item.stok" class="w-6 h-6 bg-emerald-600 rounded text-white font-bold shadow-sm disabled:opacity-40">+</button>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <!-- Empty State Pencarian -->
+    <div x-show="filteredProducts.length === 0" class="text-center py-12 text-gray-400">
+      <i class="fas fa-box-open text-4xl mb-2"></i>
+      <p class="text-sm">Barang yang dicari tidak ditemukan.</p>
+    </div>
+  </main>
+
+  <!-- ==================== MODE ADMIN / KASIR ==================== -->
+  <section x-show="mode === 'admin'" x-cloak class="max-w-3xl mx-auto p-4 space-y-5">
+    <!-- Ringkasan Cepat -->
+    <div class="grid grid-cols-3 gap-3">
+      <div class="bg-white p-3.5 rounded-xl border shadow-sm">
+        <p class="text-xs text-gray-500">Total Produk</p>
+        <p class="text-xl font-bold text-gray-800" x-text="products.length"></p>
+      </div>
+      <div class="bg-white p-3.5 rounded-xl border shadow-sm">
+        <p class="text-xs text-gray-500">Total Transaksi</p>
+        <p class="text-xl font-bold text-emerald-600" x-text="orders.length"></p>
+      </div>
+      <div class="bg-white p-3.5 rounded-xl border shadow-sm">
+        <p class="text-xs text-gray-500">Total Omzet</p>
+        <p class="text-sm sm:text-base font-bold text-amber-600" x-text="formatRupiah(totalOmzet)"></p>
+      </div>
+    </div>
+
+    <!-- Navigasi Sub-Menu Admin -->
+    <div class="bg-white p-1.5 rounded-xl border shadow-sm grid grid-cols-3 gap-1.5 text-xs font-semibold">
+      <button type="button" @click="adminTab = 'stok'"
+              :class="adminTab === 'stok' ? 'bg-emerald-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'"
+              class="py-2.5 px-2 rounded-lg transition flex items-center justify-center gap-1.5">
+        <i class="fas fa-boxes"></i>
+        <span>Stok Barang</span>
+      </button>
+      <button type="button" @click="adminTab = 'rekap'"
+              :class="adminTab === 'rekap' ? 'bg-emerald-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'"
+              class="py-2.5 px-2 rounded-lg transition flex items-center justify-center gap-1.5">
+        <i class="fas fa-chart-line"></i>
+        <span>Rekap Penjualan</span>
+      </button>
+      <button type="button" @click="adminTab = 'terjual'"
+              :class="adminTab === 'terjual' ? 'bg-emerald-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'"
+              class="py-2.5 px-2 rounded-lg transition flex items-center justify-center gap-1.5">
+        <i class="fas fa-clipboard-check"></i>
+        <span>Barang Terjual</span>
+      </button>
+    </div>
+
+    <!-- ==================== SUB-MENU 1: STOK BARANG & KELOLA PRODUK ==================== -->
+    <div x-show="adminTab === 'stok'" class="space-y-5">
+      <!-- Ringkasan Kondisi Stok -->
+      <div class="grid grid-cols-3 gap-2.5 text-xs">
+        <div class="bg-emerald-50 border border-emerald-200 p-3 rounded-xl">
+          <p class="text-emerald-700">Nilai Aset Stok</p>
+          <p class="font-bold text-sm text-emerald-900 mt-0.5" x-text="formatRupiah(totalNilaiStok)"></p>
+        </div>
+        <div class="bg-amber-50 border border-amber-200 p-3 rounded-xl">
+          <p class="text-amber-700">Stok Menipis (&le;5)</p>
+          <p class="font-bold text-sm text-amber-900 mt-0.5" x-text="lowStockCount + ' Barang'"></p>
+        </div>
+        <div class="bg-red-50 border border-red-200 p-3 rounded-xl">
+          <p class="text-red-700">Stok Habis (0)</p>
+          <p class="font-bold text-sm text-red-900 mt-0.5" x-text="outOfStockCount + ' Barang'"></p>
+        </div>
+      </div>
+
+      <!-- Tambah Barang Baru -->
+      <div class="bg-white p-4 rounded-xl border shadow-sm">
+        <h2 class="font-bold text-sm text-gray-800 mb-3 flex items-center gap-2">
+          <i class="fas fa-plus-circle text-emerald-600"></i> Tambah Barang Baru
+        </h2>
+
+        <div class="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs">
+          <!-- Input Barcode + Tombol Scan Kamera & Acak -->
+          <div class="sm:col-span-2 flex gap-1">
+            <div class="relative flex-1">
+              <i class="fas fa-barcode absolute left-2.5 top-2.5 text-gray-400"></i>
+              <input type="text" x-model="newProd.barcode" placeholder="Kode Barcode" 
+                     class="w-full pl-8 pr-2 py-2 border rounded-lg font-mono focus:ring-2 focus:ring-emerald-500 outline-none">
+            </div>
+            <button type="button" @click="openBarcodeModal('admin')" title="Scan Barcode (Kamera / Galeri)"
+                    class="bg-gray-800 hover:bg-gray-900 text-white px-2.5 py-2 rounded-lg flex items-center gap-1 font-medium transition">
+              <i class="fas fa-camera"></i>
+            </button>
+            <button type="button" @click="generateBarcode()" title="Buat Kode Otomatis"
+                    class="bg-gray-100 hover:bg-gray-200 text-gray-700 border px-2.5 py-2 rounded-lg font-medium transition">
+              <i class="fas fa-magic"></i>
+            </button>
+          </div>
+
+          <input type="text" x-model="newProd.nama" placeholder="Nama Barang *" class="sm:col-span-2 border rounded-lg px-2.5 py-2 focus:ring-2 focus:ring-emerald-500 outline-none">
+          
+          <select x-model="newProd.kategori" class="border rounded-lg px-2 py-2 bg-white">
+            <option value="Sembako">Sembako</option>
+            <option value="Minuman">Minuman</option>
+            <option value="Mandi & Cuci">Mandi & Cuci</option>
+            <option value="Snack">Snack</option>
+            <option value="Bumbu Dapur">Bumbu Dapur</option>
+          </select>
+
+          <input type="number" x-model="newProd.harga" placeholder="Harga (Rp) *" class="border rounded-lg px-2.5 py-2 focus:ring-2 focus:ring-emerald-500 outline-none">
+          
+          <!-- Input Foto Barang Baru -->
+          <div class="sm:col-span-6 flex flex-wrap items-center gap-2 pt-1">
+            <label class="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-3 py-2 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition">
+              <i class="fas fa-image"></i>
+              <span x-text="newProd.gambar ? 'Ganti Foto Barang' : 'Pilih / Foto Barang'"></span>
+              <input type="file" accept="image/*" capture="environment" @change="handleProductImageUpload($event, 'new')" class="hidden">
+            </label>
+            <input type="url" x-model="newProd.gambar" placeholder="Atau tempel link URL foto produk (opsional)..."
+                   class="flex-1 min-w-[180px] border rounded-lg px-2.5 py-2 focus:ring-2 focus:ring-emerald-500 outline-none">
+            <template x-if="newProd.gambar">
+              <div class="flex items-center gap-1.5 bg-gray-50 border rounded-lg p-1 pr-2">
+                <img :src="newProd.gambar" @error="newProd.gambar = ''" class="w-7 h-7 rounded object-cover">
+                <button type="button" @click="newProd.gambar = ''" class="text-red-500 hover:text-red-700 font-bold" title="Hapus Foto">&times;</button>
+              </div>
+            </template>
+          </div>
+
+          <div class="sm:col-span-6 flex gap-2 pt-1">
+            <input type="number" x-model="newProd.stok" placeholder="Jumlah Stok Awal *" class="w-40 border rounded-lg px-2.5 py-2 focus:ring-2 focus:ring-emerald-500 outline-none">
+            <button @click="addNewProduct()" class="flex-1 bg-emerald-600 text-white font-bold py-2 rounded-lg hover:bg-emerald-700 transition flex items-center justify-center gap-1.5">
+              <i class="fas fa-save"></i> Simpan Barang ke Katalog
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Kelola Stok Cepat -->
+      <div class="bg-white p-4 rounded-xl border shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+          <h2 class="font-bold text-sm text-gray-800 flex items-center gap-2">
+            <i class="fas fa-boxes text-emerald-600"></i> Daftar Stok, Harga & Edit Barang
+          </h2>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" @click="openReportModal('stok')"
+                    class="bg-gray-900 hover:bg-black text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 shadow-sm transition">
+              <i class="fas fa-print"></i> Cetak Laporan Stok
+            </button>
+            <select x-model="stockFilter" class="border rounded-lg px-2 py-1.5 text-xs bg-white">
+              <option value="all">Semua Stok</option>
+              <option value="low">Stok Menipis (&le;5)</option>
+              <option value="empty">Stok Habis (0)</option>
+            </select>
+            <input type="text" x-model="adminSearch" placeholder="Cari barang..."
+                   class="border rounded-lg px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-emerald-500 outline-none sm:w-40">
+          </div>
+        </div>
+        <div class="divide-y text-xs">
+          <template x-for="p in filteredAdminProducts" :key="p.id">
+            <div class="py-2.5 flex items-center justify-between gap-2">
+              <div class="w-10 h-10 rounded-lg bg-gray-100 border flex items-center justify-center overflow-hidden shrink-0">
+                <template x-if="p.gambar">
+                  <img :src="p.gambar" @error="p.gambar = ''" class="w-full h-full object-cover">
+                </template>
+                <template x-if="!p.gambar">
+                  <span class="text-lg" x-text="p.ikon"></span>
+                </template>
+              </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <p class="font-semibold text-gray-800 truncate" x-text="p.nama"></p>
+                  <span x-show="p.barcode" class="bg-gray-100 text-gray-600 font-mono text-[10px] px-1.5 py-0.5 rounded border" x-text="p.barcode"></span>
+                  <span x-show="p.stok === 0" class="bg-red-100 text-red-700 text-[10px] font-bold px-1.5 py-0.5 rounded">Habis</span>
+                  <span x-show="p.stok > 0 && p.stok <= 5" class="bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.5 rounded">Menipis</span>
+                </div>
+                <p class="text-gray-500 mt-0.5">
+                  <span x-text="p.kategori"></span> • 
+                  <span class="font-bold text-emerald-700" x-text="formatRupiah(p.harga)"></span>
+                  <span class="text-gray-400" x-text="' / ' + p.satuan"></span>
+                </p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <div class="flex items-center gap-1 bg-gray-50 border rounded-lg p-1">
+                  <button @click="adjustProductStock(p, -1)" class="w-6 h-6 bg-white border rounded font-bold hover:bg-gray-100">-</button>
+                  <span class="w-7 text-center font-bold" x-text="p.stok"></span>
+                  <button @click="adjustProductStock(p, 1)" class="w-6 h-6 bg-emerald-100 text-emerald-700 rounded font-bold hover:bg-emerald-200">+</button>
+                </div>
+                <button @click="openEditModal(p)" title="Edit Barang & Harga"
+                        class="bg-amber-100 hover:bg-amber-200 text-amber-800 px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition">
+                  <i class="fas fa-edit"></i>
+                  <span class="hidden sm:inline">Edit</span>
+                </button>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== SUB-MENU 2: REKAP PENJUALAN HARIAN & BULANAN ==================== -->
+    <div x-show="adminTab === 'rekap'" class="space-y-5">
+      <div class="bg-white p-4 rounded-xl border shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
+          <h2 class="font-bold text-sm text-gray-800 flex items-center gap-2">
+            <i class="fas fa-chart-bar text-emerald-600"></i> Rekap Penjualan Harian & Bulanan
+          </h2>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <div class="flex bg-gray-100 p-0.5 rounded-lg border">
+              <button type="button" @click="rekapPeriod = 'harian'"
+                      :class="rekapPeriod === 'harian' ? 'bg-white text-emerald-700 font-bold shadow-sm' : 'text-gray-600'"
+                      class="px-2.5 py-1 rounded-md transition">Harian</button>
+              <button type="button" @click="rekapPeriod = 'bulanan'"
+                      :class="rekapPeriod === 'bulanan' ? 'bg-white text-emerald-700 font-bold shadow-sm' : 'text-gray-600'"
+                      class="px-2.5 py-1 rounded-md transition">Bulanan</button>
+            </div>
+            <input x-show="rekapPeriod === 'harian'" type="date" x-model="filterDate"
+                   class="border rounded-lg px-2.5 py-1 bg-white font-medium">
+            <input x-show="rekapPeriod === 'bulanan'" type="month" x-model="filterMonth"
+                   class="border rounded-lg px-2.5 py-1 bg-white font-medium">
+            <button type="button" @click="openReportModal(rekapPeriod)"
+                    class="bg-gray-900 hover:bg-black text-white px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 shadow-sm transition">
+              <i class="fas fa-print"></i>
+              <span x-text="rekapPeriod === 'harian' ? 'Cetak Harian' : 'Cetak Bulanan'"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Ringkasan Periode Terpilih -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+          <div class="bg-emerald-50 border border-emerald-200 p-3 rounded-xl">
+            <p class="text-emerald-700" x-text="rekapPeriod === 'harian' ? 'Omzet Hari Ini' : 'Omzet Bulan Ini'"></p>
+            <p class="font-extrabold text-sm text-emerald-900 mt-1" x-text="formatRupiah(rekapSummary.omzet)"></p>
+          </div>
+          <div class="bg-blue-50 border border-blue-200 p-3 rounded-xl">
+            <p class="text-blue-700">Jumlah Nota</p>
+            <p class="font-extrabold text-sm text-blue-900 mt-1" x-text="rekapSummary.transaksi + ' Transaksi'"></p>
+          </div>
+          <div class="bg-amber-50 border border-amber-200 p-3 rounded-xl">
+            <p class="text-amber-700">Kasir Toko (POS)</p>
+            <p class="font-extrabold text-sm text-amber-900 mt-1" x-text="formatRupiah(rekapSummary.omzetPos)"></p>
+          </div>
+          <div class="bg-purple-50 border border-purple-200 p-3 rounded-xl">
+            <p class="text-purple-700">Order Online</p>
+            <p class="font-extrabold text-sm text-purple-900 mt-1" x-text="formatRupiah(rekapSummary.omzetOnline)"></p>
+          </div>
+        </div>
+
+        <!-- Tabel Rekap Harian dalam Bulan Tersebut (Saat Mode Bulanan) -->
+        <div x-show="rekapPeriod === 'bulanan'" class="border rounded-xl overflow-hidden text-xs">
+          <div class="bg-gray-50 px-3 py-2 font-bold text-gray-700 border-b">Rincian Omzet Per Tanggal</div>
+          <template x-if="dailyBreakdownInMonth.length === 0">
+            <p class="text-center text-gray-400 py-6">Belum ada transaksi pada bulan ini.</p>
+          </template>
+          <div class="divide-y">
+            <template x-for="row in dailyBreakdownInMonth" :key="row.tanggal">
+              <div class="px-3 py-2.5 flex items-center justify-between hover:bg-gray-50">
+                <div>
+                  <p class="font-semibold text-gray-800" x-text="row.tanggal"></p>
+                  <p class="text-[11px] text-gray-500" x-text="row.count + ' transaksi • ' + row.qty + ' barang terjual'"></p>
+                </div>
+                <p class="font-bold text-emerald-700" x-text="formatRupiah(row.total)"></p>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <!-- Daftar Nota / Transaksi pada Periode Terpilih -->
+      <div class="bg-white p-4 rounded-xl border shadow-sm">
+        <h2 class="font-bold text-sm text-gray-800 mb-3 flex items-center gap-2">
+          <i class="fas fa-clipboard-list text-emerald-600"></i> Riwayat Transaksi (<span x-text="filteredOrdersByPeriod.length"></span>)
+        </h2>
+        <template x-if="filteredOrdersByPeriod.length === 0">
+          <p class="text-xs text-gray-400 text-center py-6">Belum ada transaksi pada periode yang dipilih.</p>
+        </template>
+        <div class="space-y-3">
+          <template x-for="ord in filteredOrdersByPeriod" :key="ord.id">
+            <div class="border rounded-lg p-3 text-xs bg-gray-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-bold text-emerald-700" x-text="ord.id"></span>
+                  <span class="text-[11px] text-gray-500" x-text="ord.tanggal + ' ' + ord.jam"></span>
+                  <span class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-medium" x-text="ord.status"></span>
+                </div>
+                <p class="font-semibold text-gray-800 mt-1" x-text="ord.nama + (ord.wa !== '-' ? ' (' + ord.wa + ')' : '')"></p>
+                <p class="text-gray-500" x-text="ord.metodeKirim + ' • ' + ord.alamat"></p>
+                <p class="text-gray-600 mt-1 italic" x-text="ord.ringkasan"></p>
+              </div>
+              <div class="text-right shrink-0">
+                <p class="font-bold text-sm text-gray-900" x-text="formatRupiah(ord.total)"></p>
+                <div class="mt-1 flex items-center justify-end gap-1.5">
+                  <button @click="reprintOrder(ord)" title="Lihat / Cetak Struk"
+                          class="bg-gray-200 hover:bg-gray-300 text-gray-800 px-2.5 py-1 rounded text-[11px] font-medium flex items-center gap-1">
+                    <i class="fas fa-print"></i> Struk
+                  </button>
+                  <button x-show="ord.status === 'Menunggu Proses'" @click="markOrderDone(ord)" 
+                          class="bg-emerald-600 text-white px-2.5 py-1 rounded text-[11px] hover:bg-emerald-700">
+                    Tandai Selesai
+                  </button>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== SUB-MENU 3: CATATAN BELANJA BARANG TERJUAL ==================== -->
+    <div x-show="adminTab === 'terjual'" class="space-y-4">
+      <div class="bg-white p-4 rounded-xl border shadow-sm space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
+          <div>
+            <h2 class="font-bold text-sm text-gray-800 flex items-center gap-2">
+              <i class="fas fa-shopping-bag text-emerald-600"></i> Catatan Belanja Barang Terjual
+            </h2>
+            <p class="text-[11px] text-gray-500">Daftar detail setiap item yang keluar dari kasir maupun pesanan online</p>
+          </div>
+          <div class="flex gap-1.5 text-xs">
+            <select x-model="soldFilterPeriod" class="border rounded-lg px-2 py-1.5 bg-white">
+              <option value="today">Hari Ini</option>
+              <option value="month">Bulan Ini</option>
+              <option value="all">Semua Waktu</option>
+            </select>
+            <input type="text" x-model="soldSearch" placeholder="Cari barang terjual..."
+                   class="border rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-emerald-500 outline-none sm:w-44">
+          </div>
+        </div>
+
+        <!-- Ringkasan Barang Terjual -->
+        <div class="grid grid-cols-2 gap-2.5 text-xs">
+          <div class="bg-gray-50 border p-3 rounded-xl">
+            <p class="text-gray-500">Total Qty Barang Terjual</p>
+            <p class="font-extrabold text-base text-gray-800 mt-0.5" x-text="totalSoldQty + ' Unit/Pcs'"></p>
+          </div>
+          <div class="bg-emerald-50 border border-emerald-200 p-3 rounded-xl">
+            <p class="text-emerald-700">Total Nilai Penjualan Item</p>
+            <p class="font-extrabold text-base text-emerald-800 mt-0.5" x-text="formatRupiah(totalSoldAmount)"></p>
+          </div>
+        </div>
+
+        <!-- Tabel Catatan Item Terjual -->
+        <template x-if="filteredSoldLogs.length === 0">
+          <p class="text-xs text-gray-400 text-center py-8">Belum ada catatan barang terjual pada filter ini.</p>
+        </template>
+
+        <div class="divide-y text-xs">
+          <template x-for="log in filteredSoldLogs" :key="log.uid">
+            <div class="py-2.5 flex items-center justify-between gap-2">
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-bold text-gray-800" x-text="log.nama"></span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded font-medium"
+                        :class="log.sumber === 'Kasir' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'"
+                        x-text="log.sumber"></span>
+                </div>
+                <p class="text-[11px] text-gray-500 mt-0.5">
+                  <span class="font-mono text-gray-600" x-text="log.orderId"></span> • 
+                  <span x-text="log.tanggal + ' ' + log.jam"></span> • 
+                  <span x-text="log.pelanggan"></span>
+                </p>
+              </div>
+              <div class="text-right shrink-0">
+                <p class="font-bold text-emerald-700" x-text="formatRupiah(log.subtotal)"></p>
+                <p class="text-[11px] text-gray-500" x-text="log.qty + ' ' + log.satuan + ' @ ' + formatRupiah(log.harga)"></p>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== MODE KASIR PENJUALAN TOKO (POS) ==================== -->
+  <section x-show="mode === 'pos'" x-cloak class="max-w-4xl mx-auto p-4">
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+      <!-- Kolom Kiri: Cari / Scan Barang -->
+      <div class="md:col-span-7 space-y-3">
+        <div class="bg-white p-3.5 rounded-xl border shadow-sm">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="font-bold text-sm text-gray-800 flex items-center gap-2">
+              <i class="fas fa-cash-register text-emerald-600"></i> Kasir Penjualan Langsung
+            </h2>
+            <span class="text-[11px] text-gray-400">Scan / Klik barang untuk tambah</span>
+          </div>
+          <div class="flex gap-2">
+            <div class="relative flex-1">
+              <i class="fas fa-barcode absolute left-3 top-2.5 text-gray-400 text-sm"></i>
+              <input type="text" x-model="posSearch" @keydown.enter="handlePosQuickEnter()"
+                     placeholder="Ketik nama / tembak barcode lalu Enter..." 
+                     class="w-full pl-9 pr-8 py-2 bg-gray-100 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500">
+              <button x-show="posSearch" @click="posSearch = ''" class="absolute right-2.5 top-2 text-gray-400 hover:text-gray-600 text-xs">
+                <i class="fas fa-times-circle"></i>
+              </button>
+            </div>
+            <button type="button" @click="openBarcodeModal('pos')" title="Scan Kamera Kasir"
+                    class="bg-gray-800 hover:bg-gray-900 text-white px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+              <i class="fas fa-camera"></i>
+              <span>Scan</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Daftar Pilihan Barang Cepat -->
+        <div class="bg-white p-3.5 rounded-xl border shadow-sm">
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[60vh] overflow-y-auto pr-1">
+            <template x-for="item in filteredPosProducts" :key="item.id">
+              <button type="button" @click="addToPosCart(item)" :disabled="item.stok <= 0"
+                      class="text-left border rounded-xl p-2.5 transition flex flex-col justify-between relative"
+                      :class="item.stok > 0 ? 'hover:border-emerald-500 hover:bg-emerald-50/40 bg-white' : 'bg-gray-50 opacity-50 cursor-not-allowed'">
+                <div>
+                  <div class="flex items-center justify-between mb-1.5">
+                    <template x-if="item.gambar">
+                      <img :src="item.gambar" @error="item.gambar = ''" class="w-9 h-9 rounded-lg object-cover border">
+                    </template>
+                    <template x-if="!item.gambar">
+                      <span class="text-xl" x-text="item.ikon"></span>
+                    </template>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-medium" x-text="'Stok: ' + item.stok"></span>
+                  </div>
+                  <p class="font-semibold text-xs text-gray-800 line-clamp-2 leading-snug" x-text="item.nama"></p>
+                  <p class="text-[10px] text-gray-400 font-mono mt-0.5" x-show="item.barcode" x-text="item.barcode"></p>
+                </div>
+                <p class="font-bold text-emerald-700 text-xs mt-2" x-text="formatRupiah(item.harga)"></p>
+              </button>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <!-- Kolom Kanan: Keranjang Kasir & Pembayaran -->
+      <div class="md:col-span-5">
+        <div class="bg-white rounded-xl border shadow-sm flex flex-col sticky top-20">
+          <div class="p-3.5 border-b bg-gray-50 rounded-t-xl flex items-center justify-between">
+            <h3 class="font-bold text-sm text-gray-800 flex items-center gap-1.5">
+              <i class="fas fa-receipt text-emerald-600"></i> Transaksi Berjalan
+            </h3>
+            <button x-show="posCart.length > 0" @click="posCart = []; posUangBayar = ''"
+                    class="text-[11px] text-red-600 hover:underline font-medium">
+              Kosongkan
+            </button>
+          </div>
+
+          <!-- Daftar Item Kasir -->
+          <div class="p-3.5 max-h-64 overflow-y-auto divide-y text-xs">
+            <template x-if="posCart.length === 0">
+              <div class="text-center py-8 text-gray-400">
+                <i class="fas fa-shopping-basket text-2xl mb-1.5"></i>
+                <p>Belum ada barang dipilih</p>
+              </div>
+            </template>
+            <template x-for="c in posCart" :key="c.id">
+              <div class="py-2 flex items-center justify-between gap-2">
+                <div class="flex-1 min-w-0">
+                  <p class="font-semibold text-gray-800 truncate" x-text="c.nama"></p>
+                  <p class="text-[11px] text-gray-500" x-text="formatRupiah(c.harga) + ' x ' + c.qty"></p>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button @click="updatePosQty(c.id, -1)" class="w-6 h-6 bg-gray-100 rounded font-bold hover:bg-gray-200">-</button>
+                  <span class="w-5 text-center font-bold" x-text="c.qty"></span>
+                  <button @click="updatePosQty(c.id, 1)" :disabled="c.qty >= c.stok" class="w-6 h-6 bg-emerald-100 text-emerald-700 rounded font-bold disabled:opacity-40">+</button>
+                </div>
+                <div class="w-20 text-right font-bold text-gray-800" x-text="formatRupiah(c.harga * c.qty)"></div>
+              </div>
+            </template>
+          </div>
+
+          <!-- Kalkulator Pembayaran & Kembalian -->
+          <div class="p-3.5 border-t bg-gray-50 rounded-b-xl space-y-3 text-xs">
+            <div class="flex justify-between items-center">
+              <span class="text-gray-600 font-medium">Total Tagihan (<span x-text="posTotalQty"></span> item)</span>
+              <span class="text-lg font-extrabold text-emerald-700" x-text="formatRupiah(posTotalHarga)"></span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-gray-600 font-medium mb-1">Metode Bayar</label>
+                <select x-model="posMetodeBayar" class="w-full border rounded-lg px-2.5 py-2 bg-white font-medium">
+                  <option value="Tunai">Tunai / Cash</option>
+                  <option value="QRIS">QRIS</option>
+                  <option value="Transfer">Transfer</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-gray-600 font-medium mb-1">Nama Pelanggan</label>
+                <input type="text" x-model="posPelanggan" placeholder="Umum / Tunai"
+                       class="w-full border rounded-lg px-2.5 py-2 bg-white">
+              </div>
+            </div>
+
+            <!-- Input Uang Tunai & Tombol Uang Pas / Pecahan -->
+            <div x-show="posMetodeBayar === 'Tunai'" class="space-y-2">
+              <div>
+                <label class="block text-gray-600 font-medium mb-1">Uang Diterima (Rp)</label>
+                <input type="number" x-model="posUangBayar" placeholder="0"
+                       class="w-full border rounded-lg px-3 py-2 font-bold text-sm text-gray-800 bg-white focus:ring-2 focus:ring-emerald-500 outline-none">
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" @click="posUangBayar = posTotalHarga" :disabled="posTotalHarga === 0"
+                        class="px-2 py-1 bg-emerald-100 text-emerald-800 rounded font-semibold hover:bg-emerald-200 disabled:opacity-40">
+                  Uang Pas
+                </button>
+                <button type="button" @click="posUangBayar = 10000" class="px-2 py-1 bg-white border rounded hover:bg-gray-100">10rb</button>
+                <button type="button" @click="posUangBayar = 20000" class="px-2 py-1 bg-white border rounded hover:bg-gray-100">20rb</button>
+                <button type="button" @click="posUangBayar = 50000" class="px-2 py-1 bg-white border rounded hover:bg-gray-100">50rb</button>
+                <button type="button" @click="posUangBayar = 100000" class="px-2 py-1 bg-white border rounded hover:bg-gray-100">100rb</button>
+              </div>
+              <div class="flex justify-between items-center pt-1 border-t border-gray-200">
+                <span class="font-semibold text-gray-600">Kembalian</span>
+                <span class="text-base font-extrabold"
+                      :class="posKembalian >= 0 ? 'text-blue-600' : 'text-red-500'"
+                      x-text="posKembalian >= 0 ? formatRupiah(posKembalian) : 'Kurang ' + formatRupiah(Math.abs(posKembalian))">
+                </span>
+              </div>
+            </div>
+
+            <button type="button" @click="submitPosTransaction()" :disabled="posCart.length === 0"
+                    class="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold py-3 rounded-xl shadow flex items-center justify-center gap-2 transition">
+              <i class="fas fa-check-circle"></i> Selesaikan & Cetak Struk
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Modal Edit Barang & Harga -->
+  <div x-show="editModalOpen" x-cloak class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-2xl overflow-hidden shadow-2xl">
+      <div class="px-4 py-3 bg-gray-50 border-b flex items-center justify-between">
+        <h3 class="font-bold text-sm text-gray-800 flex items-center gap-2">
+          <i class="fas fa-edit text-amber-600"></i> Edit Detail Barang & Harga
+        </h3>
+        <button @click="editModalOpen = false" class="text-gray-400 hover:text-gray-700 text-xl leading-none">&times;</button>
+      </div>
+
+      <div class="p-4 space-y-3 text-xs" x-if="editingProd">
+        <!-- Edit Foto Barang -->
+        <div>
+          <label class="block font-semibold text-gray-700 mb-1">Foto Barang</label>
+          <div class="flex items-center gap-2.5">
+            <div class="w-14 h-14 rounded-xl bg-gray-100 border flex items-center justify-center overflow-hidden shrink-0">
+              <template x-if="editingProd.gambar">
+                <img :src="editingProd.gambar" @error="editingProd.gambar = ''" class="w-full h-full object-cover">
+              </template>
+              <template x-if="!editingProd.gambar">
+                <span class="text-2xl" x-text="editingProd.ikon"></span>
+              </template>
+            </div>
+            <div class="flex-1 space-y-1.5">
+              <div class="flex gap-1.5">
+                <label class="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1 cursor-pointer transition">
+                  <i class="fas fa-camera"></i>
+                  <span>Ambil / Pilih Foto</span>
+                  <input type="file" accept="image/*" capture="environment" @change="handleProductImageUpload($event, 'edit')" class="hidden">
+                </label>
+                <button type="button" x-show="editingProd.gambar" @click="editingProd.gambar = ''"
+                        class="bg-red-50 hover:bg-red-100 text-red-600 px-2.5 py-1.5 rounded-lg font-semibold">
+                  Hapus Foto
+                </button>
+              </div>
+              <input type="url" x-model="editingProd.gambar" placeholder="Atau tempel URL foto..."
+                     class="w-full border rounded-lg px-2.5 py-1.5 text-[11px] focus:ring-2 focus:ring-emerald-500 outline-none">
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-semibold text-gray-700 mb-1">Kode Barcode</label>
+          <div class="flex gap-1.5">
+            <input type="text" x-model="editingProd.barcode" placeholder="Kosongkan jika tidak ada"
+                   class="flex-1 border rounded-lg px-3 py-2 font-mono focus:ring-2 focus:ring-emerald-500 outline-none">
+            <button type="button" @click="openBarcodeModal('edit')" title="Scan Barcode"
+                    class="bg-gray-800 hover:bg-gray-900 text-white px-3 py-2 rounded-lg">
+              <i class="fas fa-camera"></i>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-semibold text-gray-700 mb-1">Nama Barang *</label>
+          <input type="text" x-model="editingProd.nama"
+                 class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500 outline-none">
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-semibold text-gray-700 mb-1">Kategori</label>
+            <select x-model="editingProd.kategori" class="w-full border rounded-lg px-2.5 py-2 bg-white">
+              <option value="Sembako">Sembako</option>
+              <option value="Minuman">Minuman</option>
+              <option value="Mandi & Cuci">Mandi & Cuci</option>
+              <option value="Snack">Snack</option>
+              <option value="Bumbu Dapur">Bumbu Dapur</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-semibold text-gray-700 mb-1">Satuan</label>
+            <input type="text" x-model="editingProd.satuan" placeholder="Pcs / Kg / Dus"
+                   class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500 outline-none">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-semibold text-gray-700 mb-1">Harga Jual (Rp) *</label>
+            <input type="number" x-model="editingProd.harga"
+                   class="w-full border rounded-lg px-3 py-2 font-bold text-emerald-700 focus:ring-2 focus:ring-emerald-500 outline-none">
+          </div>
+          <div>
+            <label class="block font-semibold text-gray-700 mb-1">Jumlah Stok *</label>
+            <input type="number" x-model="editingProd.stok"
+                   class="w-full border rounded-lg px-3 py-2 font-bold focus:ring-2 focus:ring-emerald-500 outline-none">
+          </div>
+        </div>
+
+        <div class="pt-3 border-t flex items-center justify-between gap-2">
+          <button type="button" @click="deleteProduct(editingProd.id)"
+                  class="px-3 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-semibold flex items-center gap-1 transition">
+            <i class="fas fa-trash-alt"></i> Hapus
+          </button>
+          <div class="flex gap-2">
+            <button type="button" @click="editModalOpen = false"
+                    class="px-3 py-2 rounded-lg border text-gray-600 hover:bg-gray-50 font-semibold">
+              Batal
+            </button>
+            <button type="button" @click="saveEditedProduct()"
+                    class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 shadow">
+              <i class="fas fa-check"></i> Simpan Perubahan
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Bar Keranjang -->
+  <div x-show="mode === 'shop' && totalQty > 0" x-cloak class="fixed bottom-4 inset-x-0 px-4 z-20">
+    <div class="max-w-3xl mx-auto bg-emerald-700 text-white rounded-xl shadow-lg p-3.5 flex items-center justify-between cursor-pointer hover:bg-emerald-800 transition" @click="openCart = true">
+      <div class="flex items-center gap-3">
+        <div class="bg-emerald-900 px-3 py-1.5 rounded-lg font-bold text-sm" x-text="totalQty + ' Item'"></div>
+        <div>
+          <p class="text-[11px] text-emerald-200">Total Belanja</p>
+          <p class="font-bold text-base" x-text="formatRupiah(totalHarga)"></p>
+        </div>
+      </div>
+      <div class="font-semibold text-sm flex items-center gap-1.5">
+        Checkout <i class="fas fa-arrow-right text-xs"></i>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Keranjang & Form Checkout -->
+  <div x-show="openCart" x-cloak class="fixed inset-0 bg-black/50 z-40 flex items-end sm:items-center justify-center">
+    <div class="bg-white w-full max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="p-4 border-b flex items-center justify-between bg-gray-50">
+        <h2 class="font-bold text-base text-gray-800"><i class="fas fa-shopping-cart text-emerald-600 mr-2"></i>Keranjang & Pengiriman</h2>
+        <button @click="openCart = false" class="text-gray-400 hover:text-gray-700 text-2xl leading-none">&times;</button>
+      </div>
+
+      <div class="p-4 overflow-y-auto space-y-4">
+        <!-- Daftar Item -->
+        <div class="space-y-2.5 border-b pb-3">
+          <template x-for="c in cart" :key="c.id">
+            <div class="flex items-center justify-between text-sm">
+              <div class="flex-1 pr-2">
+                <p class="font-medium text-gray-800" x-text="c.nama"></p>
+                <p class="text-xs text-gray-500" x-text="formatRupiah(c.harga) + ' / ' + c.satuan"></p>
+              </div>
+              <div class="flex items-center gap-2">
+                <button @click="updateQty(c.id, -1)" class="w-6 h-6 bg-gray-100 rounded font-bold">-</button>
+                <span class="w-5 text-center font-semibold" x-text="c.qty"></span>
+                <button @click="updateQty(c.id, 1)" :disabled="c.qty >= c.stok" class="w-6 h-6 bg-emerald-100 text-emerald-700 rounded font-bold">+</button>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <!-- Form Data Pembeli -->
+        <div class="space-y-3 text-sm">
+          <div>
+            <label class="block font-medium text-gray-700 mb-1">Nama Pemesan *</label>
+            <input type="text" x-model="form.nama" placeholder="Contoh: Ibu Rina" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500 outline-none">
+          </div>
+          <div>
+            <label class="block font-medium text-gray-700 mb-1">Nomor WhatsApp *</label>
+            <input type="tel" x-model="form.wa" placeholder="Contoh: 081234567890" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500 outline-none">
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block font-medium text-gray-700 mb-1">Metode Pengiriman</label>
+              <select x-model="form.metodeKirim" class="w-full border rounded-lg px-3 py-2 bg-white">
+                <option value="Diantar ke Rumah">Diantar ke Rumah</option>
+                <option value="Ambil di Toko">Ambil di Toko</option>
+              </select>
+            </div>
+            <div>
+              <label class="block font-medium text-gray-700 mb-1">Metode Bayar</label>
+              <select x-model="form.metodeBayar" class="w-full border rounded-lg px-3 py-2 bg-white">
+                <option value="COD (Bayar di Tempat)">COD / Tunai</option>
+                <option value="Transfer Bank">Transfer Bank</option>
+                <option value="QRIS">QRIS</option>
+              </select>
+            </div>
+          </div>
+          <div x-show="form.metodeKirim === 'Diantar ke Rumah'">
+            <label class="block font-medium text-gray-700 mb-1">Alamat Lengkap / Patokan *</label>
+            <textarea x-model="form.alamat" rows="2" placeholder="Jl. Melati No. 12, RT 02/05 (Depan Masjid)" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500 outline-none"></textarea>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-4 border-t bg-gray-50">
+        <div class="flex justify-between items-center mb-3">
+          <span class="text-sm text-gray-600">Total Belanja</span>
+          <span class="text-lg font-bold text-emerald-700" x-text="formatRupiah(totalHarga)"></span>
+        </div>
+        <button @click="submitCheckout()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl shadow flex items-center justify-center gap-2 transition">
+          <i class="fab fa-whatsapp text-lg"></i> Proses & Buat Struk Pesanan
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Struk Sukses & Pratinjau WhatsApp -->
+  <div x-show="lastReceipt" x-cloak class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-2xl p-5 shadow-2xl space-y-4">
+      <div class="text-center">
+        <div class="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-2 text-xl">
+          <i class="fas fa-check"></i>
+        </div>
+        <h3 class="font-bold text-lg text-gray-800" x-text="lastReceipt?.title || 'Transaksi Berhasil!'"></h3>
+        <p class="text-xs text-gray-500">Siap dicetak ke printer thermal (58mm/80mm) atau disalin.</p>
+      </div>
+
+      <!-- Pratinjau Kertas Struk Thermal -->
+      <div class="bg-gray-100 p-3 rounded-xl border border-dashed border-gray-300 max-h-64 overflow-y-auto flex justify-center">
+        <pre id="printable-receipt" class="bg-white text-gray-900 font-mono text-[11px] leading-snug p-3.5 rounded shadow-sm w-full max-w-[260px] whitespace-pre-wrap" x-text="lastReceipt?.pesanWA"></pre>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <button type="button" @click="printReceipt()"
+                class="bg-gray-900 hover:bg-black text-white font-bold py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow transition">
+          <i class="fas fa-print"></i> Cetak Struk
+        </button>
+        <button type="button" @click="copyReceiptText()"
+                class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow transition">
+          <i class="fas fa-copy"></i> Salin Teks Struk
+        </button>
+      </div>
+
+      <button type="button" @click="lastReceipt = null"
+              class="w-full py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-gray-50">
+        Tutup
+      </button>
+    </div>
+  </div>
+
+  <!-- Modal Cetak Laporan (Harian, Bulanan & Stok Barang) -->
+  <div x-show="reportModal" x-cloak class="fixed inset-0 bg-black/65 z-50 flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-2xl rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+      <div class="px-5 py-3.5 bg-gray-50 border-b flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i class="fas fa-file-alt text-emerald-600 text-lg"></i>
+          <div>
+            <h3 class="font-bold text-sm text-gray-800" x-text="reportModal?.title"></h3>
+            <p class="text-[11px] text-gray-500">Pratinjau dokumen siap cetak (A4 / Simpan PDF) atau salin ringkasan</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 text-xs">
+          <button type="button" @click="openReportModal('harian')"
+                  :class="reportModal?.type === 'harian' ? 'bg-emerald-600 text-white font-bold' : 'bg-gray-200 text-gray-700'"
+                  class="px-2.5 py-1 rounded-lg transition">Harian</button>
+          <button type="button" @click="openReportModal('bulanan')"
+                  :class="reportModal?.type === 'bulanan' ? 'bg-emerald-600 text-white font-bold' : 'bg-gray-200 text-gray-700'"
+                  class="px-2.5 py-1 rounded-lg transition">Bulanan</button>
+          <button type="button" @click="openReportModal('stok')"
+                  :class="reportModal?.type === 'stok' ? 'bg-emerald-600 text-white font-bold' : 'bg-gray-200 text-gray-700'"
+                  class="px-2.5 py-1 rounded-lg transition">Stok Barang</button>
+          <button @click="reportModal = null" class="ml-2 text-gray-400 hover:text-gray-700 text-2xl leading-none">&times;</button>
+        </div>
+      </div>
+
+      <!-- Area Dokumen Laporan yang Akan Dicetak -->
+      <div class="p-5 overflow-y-auto bg-gray-100 flex-1">
+        <div id="printable-report" class="bg-white p-6 rounded-xl border shadow-sm text-gray-900 text-xs space-y-4">
+          <!-- Kop Laporan -->
+          <div class="border-b-2 border-gray-800 pb-3 flex items-start justify-between">
+            <div>
+              <h2 class="font-extrabold text-base uppercase tracking-wide" x-text="config.namaToko"></h2>
+              <p class="text-gray-600 mt-0.5" x-text="reportModal?.title"></p>
+              <p class="text-[11px] text-gray-500" x-text="'Periode: ' + (reportModal?.periodeLabel || '-')"></p>
+            </div>
+            <div class="text-right text-[11px] text-gray-500">
+              <p>Dicetak pada:</p>
+              <p class="font-semibold text-gray-700" x-text="reportModal?.printedAt"></p>
+            </div>
+          </div>
+
+          <!-- Ringkasan Kotak Laporan -->
+          <div class="grid grid-cols-3 gap-2.5">
+            <template x-for="stat in (reportModal?.stats || [])" :key="stat.label">
+              <div class="border border-gray-300 rounded-lg p-2.5 bg-gray-50">
+                <p class="text-[11px] text-gray-500" x-text="stat.label"></p>
+                <p class="font-extrabold text-sm text-gray-900 mt-0.5" x-text="stat.value"></p>
+              </div>
+            </template>
+          </div>
+
+          <!-- Tabel Isi Laporan -->
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse border border-gray-300 text-left text-[11px]">
+              <thead>
+                <tr class="bg-gray-100 text-gray-800">
+                  <template x-for="col in (reportModal?.headers || [])" :key="col">
+                    <th class="border border-gray-300 px-2.5 py-2 font-bold" x-text="col"></th>
+                  </template>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-if="!reportModal?.rows || reportModal.rows.length === 0">
+                  <tr>
+                    <td :colspan="(reportModal?.headers || []).length || 4" class="border border-gray-300 px-3 py-6 text-center text-gray-400">
+                      Tidak ada data untuk periode laporan ini.
+                    </td>
+                  </tr>
+                </template>
+                <template x-for="(row, rIdx) in (reportModal?.rows || [])" :key="rIdx">
+                  <tr class="odd:bg-white even:bg-gray-50/50">
+                    <template x-for="(cell, cIdx) in row" :key="cIdx">
+                      <td class="border border-gray-300 px-2.5 py-1.5" x-text="cell"></td>
+                    </template>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Tanda Tangan / Catatan Bawah -->
+          <div class="pt-4 flex justify-between text-[11px] text-gray-600">
+            <div>
+              <p>Catatan:</p>
+              <p class="italic text-gray-400">Laporan dihasilkan otomatis oleh sistem kasir & toko online.</p>
+            </div>
+            <div class="text-center w-40">
+              <p>Mengetahui,</p>
+              <div class="h-12"></div>
+              <p class="border-t border-gray-400 pt-1 font-semibold text-gray-800">Pemilik / Admin Toko</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tombol Aksi Cetak -->
+      <div class="px-5 py-3.5 bg-gray-50 border-t flex items-center justify-between gap-2 text-xs">
+        <button type="button" @click="reportModal = null"
+                class="px-4 py-2.5 rounded-xl border border-gray-300 text-gray-700 font-semibold hover:bg-gray-100">
+          Tutup
+        </button>
+        <div class="flex gap-2">
+          <button type="button" @click="copyReportText()"
+                  class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-4 rounded-xl flex items-center gap-1.5 shadow transition">
+            <i class="fas fa-copy"></i> Salin Teks Laporan
+          </button>
+          <button type="button" @click="printReport()"
+                  class="bg-gray-900 hover:bg-black text-white font-bold py-2.5 px-4 rounded-xl flex items-center gap-1.5 shadow transition">
+            <i class="fas fa-print"></i> Cetak / Simpan PDF
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Pemindai Barcode Profesional (Kamera + Senter + Ganti Kamera + Upload Foto) -->
+  <div x-show="scannerModalOpen" x-cloak class="fixed inset-0 bg-black/85 z-50 flex items-center justify-center p-4">
+    <div class="bg-gray-900 text-white w-full max-w-md rounded-2xl overflow-hidden shadow-2xl border border-gray-700">
+      <!-- Header Modal -->
+      <div class="px-4 py-3 bg-gray-800 flex items-center justify-between border-b border-gray-700">
+        <div class="flex items-center gap-2">
+          <i class="fas fa-barcode text-emerald-400 text-lg"></i>
+          <div>
+            <h3 class="font-bold text-sm" x-text="scanTarget === 'admin' ? 'Scan Barcode Tambah Barang' : (scanTarget === 'pos' ? 'Scan Kasir Penjualan' : (scanTarget === 'edit' ? 'Scan Barcode Edit Barang' : 'Scan Barcode Cari / Tambah'))"></h3>
+            <p class="text-[11px] text-gray-400">Mendukung EAN-13, EAN-8, UPC, Code-128, QR</p>
+          </div>
+        </div>
+        <button @click="closeBarcodeModal()" class="w-8 h-8 rounded-full bg-gray-700 hover:bg-red-600 flex items-center justify-center text-white transition">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <!-- Area Video Kamera -->
+      <div class="p-4 space-y-3">
+        <div class="relative rounded-xl overflow-hidden bg-black border border-gray-700 min-h-[240px] flex items-center justify-center">
+          <div id="barcode-reader" class="w-full"></div>
+          <div x-show="scannerError" class="p-4 text-center text-xs text-amber-300 space-y-2">
+            <i class="fas fa-exclamation-triangle text-2xl"></i>
+            <p x-text="scannerError"></p>
+            <p class="text-gray-400">Pratinjau iFrame membatasi kamera langsung. Gunakan tombol <b>Foto Kamera HP</b> di bawah.</p>
+          </div>
+        </div>
+
+        <!-- Bar Kontrol Kamera: Ganti Kamera, Senter (Torch), dan Foto Kamera/Galeri -->
+        <div class="grid grid-cols-3 gap-2 text-xs">
+          <button type="button" @click="switchCamera()" :disabled="cameras.length < 2"
+                  class="bg-gray-800 hover:bg-gray-700 disabled:opacity-40 py-2.5 px-2 rounded-xl border border-gray-700 flex flex-col items-center justify-center gap-1 transition">
+            <i class="fas fa-sync-alt text-emerald-400 text-sm"></i>
+            <span>Ganti Kamera</span>
+          </button>
+
+          <button type="button" @click="toggleTorch()" :disabled="!torchSupported"
+                  :class="torchOn ? 'bg-amber-500 text-gray-900 font-bold border-amber-400' : 'bg-gray-800 hover:bg-gray-700 text-white border-gray-700'"
+                  class="disabled:opacity-40 py-2.5 px-2 rounded-xl border flex flex-col items-center justify-center gap-1 transition">
+            <i class="fas fa-bolt text-sm"></i>
+            <span x-text="torchOn ? 'Senter Hidup' : 'Lampu Senter'"></span>
+          </button>
+
+          <label class="bg-emerald-700 hover:bg-emerald-600 py-2.5 px-2 rounded-xl border border-emerald-500 flex flex-col items-center justify-center gap-1 cursor-pointer transition text-white font-semibold">
+            <i class="fas fa-camera text-sm"></i>
+            <span>Foto Kamera</span>
+            <input type="file" accept="image/*" capture="environment" @change="scanFromImage($event)" class="hidden">
+          </label>
+        </div>
+
+        <!-- Input Manual Cepat di Dalam Modal -->
+        <div class="pt-1 border-t border-gray-800 flex gap-2">
+          <input type="text" x-model="manualScanInput" @keydown.enter="handleDecodedBarcode(manualScanInput)"
+                 placeholder="Atau ketik angka barcode manual..." 
+                 class="flex-1 bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-emerald-500">
+          <button type="button" @click="handleDecodedBarcode(manualScanInput)"
+                  class="bg-emerald-600 hover:bg-emerald-700 px-3 py-2 rounded-lg text-xs font-bold">
+            Pakai
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Notifikasi Toast Pengganti Alert -->
+  <div x-show="toastMessage" x-cloak x-transition
+       class="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-gray-900 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2">
+    <i class="fas fa-info-circle text-emerald-400"></i>
+    <span x-text="toastMessage"></span>
+  </div>
+
+  <script>
+    // =========================================================================
+    // KONFIGURASI FIREBASE TOKO-DEWI (SUDAH TERPASANG):
+    // =========================================================================
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyAANBmC76pPdCyEx_ZZbfZwRye7_bK6REg",
+      authDomain: "toko-dewi-f1741.firebaseapp.com",
+      projectId: "toko-dewi-f1741",
+      storageBucket: "toko-dewi-f1741.firebasestorage.app",
+      messagingSenderId: "33720540590",
+      appId: "1:33720540590:web:292d1aa7456bf035da7c3f",
+      measurementId: "G-TJ2YPWZVCP"
+    };
+
+    let db = null;
+    if (typeof firebase !== 'undefined' && FIREBASE_CONFIG.apiKey) {
+      try {
+        firebase.initializeApp(FIREBASE_CONFIG);
+        db = firebase.firestore();
+      } catch (e) {
+        console.error('Firebase init error:', e);
+      }
+    }
+
+    function tokoApp() {
+      return {
+        mode: 'shop',
+        adminTab: 'stok',
+        dbConnected: Boolean(db),
+        syncing: false,
+        openCart: false,
+        search: '',
+        adminSearch: '',
+        stockFilter: 'all',
+        selectedCategory: 'Semua',
+        rekapPeriod: 'harian',
+        filterDate: new Date().toISOString().slice(0, 10),
+        filterMonth: new Date().toISOString().slice(0, 7),
+        soldFilterPeriod: 'today',
+        soldSearch: '',
+        reportModal: null,
+        lastReceipt: null,
+        toastMessage: '',
+        posSearch: '',
+        posCart: [],
+        posMetodeBayar: 'Tunai',
+        posPelanggan: '',
+        posUangBayar: '',
+        scannerModalOpen: false,
+        scanTarget: 'admin',
+        scannerError: '',
+        manualScanInput: '',
+        html5QrCode: null,
+        cameras: [],
+        currentCameraIdx: 0,
+        torchSupported: false,
+        torchOn: false,
+        editModalOpen: false,
+        editingProd: null,
+        config: {
+          namaToko: 'TOKO-DEWI',
+          noWaAdmin: '6281234567890'
+        },
+        products: [
+          { id: 'P01', barcode: '8991002101112', nama: 'Beras Pulen Premium 5kg', kategori: 'Sembako', satuan: 'Karung', harga: 74000, stok: 12, ikon: '🌾', gambar: '' },
+          { id: 'P02', barcode: '8992761122334', nama: 'Minyak Goreng Pouch 2L', kategori: 'Sembako', satuan: 'Pouch', harga: 35000, stok: 20, ikon: '🫗', gambar: '' },
+          { id: 'P03', barcode: '8990001000031', nama: 'Telur Ayam Negeri 1kg', kategori: 'Sembako', satuan: 'Kg', harga: 28500, stok: 15, ikon: '🥚', gambar: '' },
+          { id: 'P04', barcode: '8993112004567', nama: 'Gula Pasir Putih 1kg', kategori: 'Sembako', satuan: 'Bungkus', harga: 17500, stok: 25, ikon: '🧂', gambar: '' },
+          { id: 'P05', barcode: '8998866200578', nama: 'Mie Instan Goreng (1 Dus)', kategori: 'Sembako', satuan: 'Dus', harga: 112000, stok: 8, ikon: '🍜', gambar: '' },
+          { id: 'P06', barcode: '8996001300123', nama: 'Air Mineral Galon Isi Ulang', kategori: 'Minuman', satuan: 'Galon', harga: 19000, stok: 10, ikon: '💧', gambar: '' },
+          { id: 'P07', barcode: '8991002105677', nama: 'Kopi Kapal Api Renceng (10x6.5g)', kategori: 'Minuman', satuan: 'Renceng', harga: 14000, stok: 18, ikon: '☕', gambar: '' },
+          { id: 'P08', barcode: '8999999045123', nama: 'Sabun Mandi Cair Refill 450ml', kategori: 'Mandi & Cuci', satuan: 'Pouch', harga: 22000, stok: 14, ikon: '🧼', gambar: '' },
+          { id: 'P09', barcode: '8999999088991', nama: 'Deterjen Bubuk 800g', kategori: 'Mandi & Cuci', satuan: 'Bungkus', harga: 19500, stok: 16, ikon: '🧺', gambar: '' },
+          { id: 'P10', barcode: '8999999512345', nama: 'Kecap Manis Refill 520ml', kategori: 'Bumbu Dapur', satuan: 'Pouch', harga: 21000, stok: 11, ikon: '🍶', gambar: '' },
+          { id: 'P11', barcode: '8992741908765', nama: 'Keripik Kentang Rasa Rumput Laut', kategori: 'Snack', satuan: 'Pcs', harga: 10500, stok: 22, ikon: '🥔', gambar: '' },
+          { id: 'P12', barcode: '8990001000129', nama: 'Gas Elpiji 3kg (Tukar Tabung)', kategori: 'Sembako', satuan: 'Tabung', harga: 22000, stok: 6, ikon: '🔥', gambar: '' }
+        ],
+        cart: [],
+        orders: [],
+        soldItemsLog: [],
+        form: {
+          nama: '',
+          wa: '',
+          metodeKirim: 'Diantar ke Rumah',
+          metodeBayar: 'COD (Bayar di Tempat)',
+          alamat: ''
+        },
+        newProd: {
+          barcode: '',
+          nama: '',
+          kategori: 'Sembako',
+          harga: '',
+          stok: '',
+          gambar: ''
+        },
+
+        initDatabase() {
+          if (!db) return;
+
+          // 1. Listener Real-time Koleksi Produk
+          db.collection('produk').orderBy('createdAt', 'desc').onSnapshot(snap => {
+            if (!snap.empty) {
+              this.products = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+            }
+          }, err => console.error('Firestore produk error:', err));
+
+          // 2. Listener Real-time Koleksi Pesanan / Transaksi
+          db.collection('pesanan').orderBy('createdAt', 'desc').limit(300).onSnapshot(snap => {
+            this.orders = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+          }, err => console.error('Firestore pesanan error:', err));
+
+          // 3. Listener Real-time Koleksi Barang Terjual
+          db.collection('barang_terjual').orderBy('createdAt', 'desc').limit(500).onSnapshot(snap => {
+            this.soldItemsLog = snap.docs.map(doc => ({ uid: doc.id, ...doc.data() }));
+          }, err => console.error('Firestore barang_terjual error:', err));
+        },
+
+        async syncProductRow(prod, isNew = false) {
+          if (!db) return;
+          this.syncing = true;
+          try {
+            const payload = {
+              barcode: prod.barcode || '',
+              nama: prod.nama,
+              kategori: prod.kategori,
+              satuan: prod.satuan || 'Pcs',
+              harga: Number(prod.harga),
+              stok: Number(prod.stok),
+              ikon: prod.ikon || '📦',
+              gambar: prod.gambar || ''
+            };
+            if (isNew) payload.createdAt = Date.now();
+            await db.collection('produk').doc(prod.id).set(payload, { merge: true });
+          } catch (e) {
+            this.showToast('Gagal menyimpan produk ke Firebase');
+          } finally {
+            this.syncing = false;
+          }
+        },
+
+        adjustProductStock(prod, delta) {
+          if (delta < 0 && prod.stok <= 0) return;
+          prod.stok += delta;
+          this.syncProductRow(prod, false);
+        },
+
+        async markOrderDone(ord) {
+          ord.status = 'Selesai / Diantar';
+          if (!db) return;
+          this.syncing = true;
+          try {
+            await db.collection('pesanan').doc(ord.id).update({ status: ord.status });
+          } finally {
+            this.syncing = false;
+          }
+        },
+
+        async saveTransactionToFirebase(orderObj, soldLogs) {
+          if (!db) return;
+          this.syncing = true;
+          try {
+            const batch = db.batch();
+            const nowTs = Date.now();
+
+            // 1. Update stok produk
+            soldLogs.forEach(item => {
+              const prod = this.products.find(p => p.id === item.prodId);
+              if (prod) {
+                const prodRef = db.collection('produk').doc(prod.id);
+                batch.set(prodRef, { stok: prod.stok }, { merge: true });
+              }
+            });
+
+            // 2. Simpan pesanan
+            const orderRef = db.collection('pesanan').doc(orderObj.id);
+            batch.set(orderRef, { ...orderObj, createdAt: nowTs });
+
+            // 3. Simpan log barang terjual
+            soldLogs.forEach((log, idx) => {
+              const logRef = db.collection('barang_terjual').doc(log.uid);
+              batch.set(logRef, { ...log, createdAt: nowTs + idx });
+            });
+
+            await batch.commit();
+          } catch (e) {
+            this.showToast('Gagal menyimpan transaksi ke Firebase');
+          } finally {
+            this.syncing = false;
+          }
+        },
+
+        showToast(msg) {
+          this.toastMessage = msg;
+          setTimeout(() => { this.toastMessage = ''; }, 3000);
+        },
+
+        get categories() {
+          return [...new Set(this.products.map(p => p.kategori))];
+        },
+
+        get filteredProducts() {
+          return this.products.filter(p => {
+            const q = this.search.toLowerCase();
+            const matchCat = this.selectedCategory === 'Semua' || p.kategori === this.selectedCategory;
+            const matchSearch = p.nama.toLowerCase().includes(q) || (p.barcode && p.barcode.toLowerCase().includes(q));
+            return matchCat && matchSearch;
+          });
+        },
+
+        get filteredAdminProducts() {
+          return this.products.filter(p => {
+            const q = this.adminSearch.toLowerCase();
+            const matchSearch = !q ||
+              p.nama.toLowerCase().includes(q) ||
+              (p.barcode && p.barcode.toLowerCase().includes(q)) ||
+              p.kategori.toLowerCase().includes(q);
+            const matchStock = this.stockFilter === 'all' ||
+              (this.stockFilter === 'low' && p.stok > 0 && p.stok <= 5) ||
+              (this.stockFilter === 'empty' && p.stok === 0);
+            return matchSearch && matchStock;
+          });
+        },
+
+        get totalNilaiStok() {
+          return this.products.reduce((acc, p) => acc + (p.harga * p.stok), 0);
+        },
+
+        get lowStockCount() {
+          return this.products.filter(p => p.stok > 0 && p.stok <= 5).length;
+        },
+
+        get outOfStockCount() {
+          return this.products.filter(p => p.stok === 0).length;
+        },
+
+        get filteredOrdersByPeriod() {
+          return this.orders.filter(o => {
+            if (this.rekapPeriod === 'harian') {
+              return o.tanggal === this.filterDate;
+            }
+            return o.tanggal && o.tanggal.startsWith(this.filterMonth);
+          });
+        },
+
+        get rekapSummary() {
+          const list = this.filteredOrdersByPeriod;
+          return {
+            omzet: list.reduce((acc, o) => acc + o.total, 0),
+            transaksi: list.length,
+            omzetPos: list.filter(o => o.sumber === 'Kasir').reduce((acc, o) => acc + o.total, 0),
+            omzetOnline: list.filter(o => o.sumber === 'Online').reduce((acc, o) => acc + o.total, 0)
+          };
+        },
+
+        get dailyBreakdownInMonth() {
+          const map = {};
+          this.orders
+            .filter(o => o.tanggal && o.tanggal.startsWith(this.filterMonth))
+            .forEach(o => {
+              if (!map[o.tanggal]) {
+                map[o.tanggal] = { tanggal: o.tanggal, count: 0, qty: 0, total: 0 };
+              }
+              map[o.tanggal].count += 1;
+              map[o.tanggal].qty += (o.totalQty || 0);
+              map[o.tanggal].total += o.total;
+            });
+          return Object.values(map).sort((a, b) => b.tanggal.localeCompare(a.tanggal));
+        },
+
+        get filteredSoldLogs() {
+          const todayStr = new Date().toISOString().slice(0, 10);
+          const monthStr = new Date().toISOString().slice(0, 7);
+          const q = this.soldSearch.toLowerCase();
+
+          return this.soldItemsLog.filter(item => {
+            const matchPeriod = this.soldFilterPeriod === 'all' ||
+              (this.soldFilterPeriod === 'today' && item.tanggal === todayStr) ||
+              (this.soldFilterPeriod === 'month' && item.tanggal.startsWith(monthStr));
+            const matchQuery = !q ||
+              item.nama.toLowerCase().includes(q) ||
+              item.orderId.toLowerCase().includes(q) ||
+              item.pelanggan.toLowerCase().includes(q);
+            return matchPeriod && matchQuery;
+          });
+        },
+
+        get totalSoldQty() {
+          return this.filteredSoldLogs.reduce((acc, i) => acc + i.qty, 0);
+        },
+
+        get totalSoldAmount() {
+          return this.filteredSoldLogs.reduce((acc, i) => acc + i.subtotal, 0);
+        },
+
+        get filteredPosProducts() {
+          if (!this.posSearch.trim()) return this.products;
+          const q = this.posSearch.toLowerCase();
+          return this.products.filter(p =>
+            p.nama.toLowerCase().includes(q) ||
+            (p.barcode && p.barcode.toLowerCase().includes(q)) ||
+            p.kategori.toLowerCase().includes(q)
+          );
+        },
+
+        get posTotalQty() {
+          return this.posCart.reduce((acc, i) => acc + i.qty, 0);
+        },
+
+        get posTotalHarga() {
+          return this.posCart.reduce((acc, i) => acc + (i.harga * i.qty), 0);
+        },
+
+        get posKembalian() {
+          return (Number(this.posUangBayar) || 0) - this.posTotalHarga;
+        },
+
+        addToPosCart(item) {
+          if (item.stok <= 0) {
+            this.showToast('Stok ' + item.nama + ' habis!');
+            return;
+          }
+          const existing = this.posCart.find(c => c.id === item.id);
+          if (existing) {
+            if (existing.qty < item.stok) {
+              existing.qty++;
+            } else {
+              this.showToast('Jumlah melebihi sisa stok (' + item.stok + ')');
+            }
+          } else {
+            this.posCart.push({ ...item, qty: 1 });
+          }
+        },
+
+        updatePosQty(id, delta) {
+          const idx = this.posCart.findIndex(c => c.id === id);
+          if (idx === -1) return;
+          const next = this.posCart[idx].qty + delta;
+          if (next <= 0) {
+            this.posCart.splice(idx, 1);
+          } else if (next <= this.posCart[idx].stok) {
+            this.posCart[idx].qty = next;
+          }
+        },
+
+        handlePosQuickEnter() {
+          const code = this.posSearch.trim();
+          if (!code) return;
+          const exactBarcode = this.products.find(p => p.barcode === code);
+          if (exactBarcode) {
+            this.addToPosCart(exactBarcode);
+            this.playBeep();
+            this.posSearch = '';
+          } else if (this.filteredPosProducts.length === 1) {
+            this.addToPosCart(this.filteredPosProducts[0]);
+            this.posSearch = '';
+          }
+        },
+
+        submitPosTransaction() {
+          if (this.posCart.length === 0) return;
+          if (this.posMetodeBayar === 'Tunai' && Number(this.posUangBayar) < this.posTotalHarga) {
+            this.showToast('Uang tunai yang diterima masih kurang!');
+            return;
+          }
+
+          // Kurangi stok
+          this.posCart.forEach(c => {
+            const prod = this.products.find(p => p.id === c.id);
+            if (prod) prod.stok -= c.qty;
+          });
+
+          const idOrder = 'POS-' + Math.floor(1000 + Math.random() * 9000);
+          const now = new Date();
+          const tanggalStr = now.toISOString().slice(0, 10);
+          const jamStr = now.toTimeString().slice(0, 5);
+          const pelangganNama = this.posPelanggan.trim() || 'Pelanggan Langsung (Toko)';
+          const ringkasan = this.posCart.map(i => `${i.nama} (${i.qty}x)`).join(', ');
+          const uangBayar = this.posMetodeBayar === 'Tunai' ? Number(this.posUangBayar) : this.posTotalHarga;
+          const kembalian = this.posMetodeBayar === 'Tunai' ? this.posKembalian : 0;
+
+          let strukText = `=== STRUK BELANJA ===\n`;
+          strukText += `${this.config.namaToko}\n`;
+          strukText += `No. Nota: ${idOrder}\n`;
+          strukText += `Pelanggan: ${pelangganNama}\n`;
+          strukText += `Metode: ${this.posMetodeBayar}\n`;
+          strukText += `---------------------\n`;
+          this.posCart.forEach(item => {
+            strukText += `${item.nama}\n  ${item.qty} ${item.satuan} x ${this.formatRupiah(item.harga)} = ${this.formatRupiah(item.harga * item.qty)}\n`;
+          });
+          strukText += `---------------------\n`;
+          strukText += `TOTAL    : ${this.formatRupiah(this.posTotalHarga)}\n`;
+          if (this.posMetodeBayar === 'Tunai') {
+            strukText += `TUNAI    : ${this.formatRupiah(uangBayar)}\n`;
+            strukText += `KEMBALI  : ${this.formatRupiah(kembalian)}\n`;
+          }
+          strukText += `Terima kasih telah berbelanja!`;
+
+          // Catat ke riwayat pesanan/omzet admin
+          const newOrderObj = {
+            id: idOrder,
+            tanggal: tanggalStr,
+            jam: jamStr,
+            sumber: 'Kasir',
+            totalQty: this.posTotalQty,
+            nama: pelangganNama,
+            wa: '-',
+            metodeKirim: 'Kasir Toko (' + this.posMetodeBayar + ')',
+            alamat: 'Transaksi Langsung di Kasir',
+            ringkasan: ringkasan,
+            total: this.posTotalHarga,
+            status: 'Selesai / Diantar',
+            struk: strukText
+          };
+          if (!db) this.orders.unshift(newOrderObj);
+
+          // Catat ke log barang terjual
+          const newSoldLogs = this.posCart.map((item, idx) => ({
+            uid: idOrder + '-' + idx + '-' + Date.now(),
+            prodId: item.id,
+            orderId: idOrder,
+            tanggal: tanggalStr,
+            jam: jamStr,
+            sumber: 'Kasir',
+            pelanggan: pelangganNama,
+            nama: item.nama,
+            satuan: item.satuan,
+            qty: item.qty,
+            harga: item.harga,
+            subtotal: item.harga * item.qty
+          }));
+          if (!db) newSoldLogs.forEach(log => this.soldItemsLog.unshift(log));
+
+          this.saveTransactionToFirebase(newOrderObj, newSoldLogs);
+
+          this.lastReceipt = { title: 'Transaksi Kasir Selesai!', pesanWA: strukText };
+          this.posCart = [];
+          this.posUangBayar = '';
+          this.posPelanggan = '';
+          this.showToast('Transaksi kasir berhasil dicatat!');
+        },
+
+        printReceipt() {
+          document.body.classList.remove('print-mode-report');
+          document.body.classList.add('print-mode-receipt');
+          window.print();
+        },
+
+        openReportModal(type) {
+          const nowStr = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+
+          if (type === 'harian') {
+            const list = this.orders.filter(o => o.tanggal === this.filterDate);
+            const totalOmzet = list.reduce((a, b) => a + b.total, 0);
+            const totalItem = list.reduce((a, b) => a + (b.totalQty || 0), 0);
+            this.reportModal = {
+              type: 'harian',
+              title: 'LAPORAN PENJUALAN HARIAN',
+              periodeLabel: 'Tanggal ' + this.filterDate,
+              printedAt: nowStr,
+              stats: [
+                { label: 'Total Omzet Harian', value: this.formatRupiah(totalOmzet) },
+                { label: 'Jumlah Transaksi', value: list.length + ' Nota' },
+                { label: 'Barang Terjual', value: totalItem + ' Unit' }
+              ],
+              headers: ['No', 'No. Nota', 'Jam', 'Sumber', 'Pelanggan', 'Rincian Barang', 'Total'],
+              rows: list.map((o, idx) => [
+                idx + 1,
+                o.id,
+                o.jam,
+                o.sumber,
+                o.nama,
+                o.ringkasan,
+                this.formatRupiah(o.total)
+              ])
+            };
+          } else if (type === 'bulanan') {
+            const list = this.orders.filter(o => o.tanggal && o.tanggal.startsWith(this.filterMonth));
+            const totalOmzet = list.reduce((a, b) => a + b.total, 0);
+            const omzetPos = list.filter(o => o.sumber === 'Kasir').reduce((a, b) => a + b.total, 0);
+            const omzetOnline = list.filter(o => o.sumber === 'Online').reduce((a, b) => a + b.total, 0);
+
+            const map = {};
+            list.forEach(o => {
+              if (!map[o.tanggal]) {
+                map[o.tanggal] = { tanggal: o.tanggal, nota: 0, qty: 0, pos: 0, online: 0, total: 0 };
+              }
+              map[o.tanggal].nota += 1;
+              map[o.tanggal].qty += (o.totalQty || 0);
+              if (o.sumber === 'Kasir') map[o.tanggal].pos += o.total;
+              else map[o.tanggal].online += o.total;
+              map[o.tanggal].total += o.total;
+            });
+            const dailyRows = Object.values(map).sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+
+            this.reportModal = {
+              type: 'bulanan',
+              title: 'LAPORAN REKAP PENJUALAN BULANAN',
+              periodeLabel: 'Bulan ' + this.filterMonth,
+              printedAt: nowStr,
+              stats: [
+                { label: 'Total Omzet Bulanan', value: this.formatRupiah(totalOmzet) },
+                { label: 'Omzet Kasir Toko', value: this.formatRupiah(omzetPos) },
+                { label: 'Omzet Order Online', value: this.formatRupiah(omzetOnline) }
+              ],
+              headers: ['No', 'Tanggal', 'Jml Nota', 'Qty Terjual', 'Kasir Toko', 'Order Online', 'Total Omzet'],
+              rows: dailyRows.map((d, idx) => [
+                idx + 1,
+                d.tanggal,
+                d.nota + ' Nota',
+                d.qty + ' Unit',
+                this.formatRupiah(d.pos),
+                this.formatRupiah(d.online),
+                this.formatRupiah(d.total)
+              ])
+            };
+          } else if (type === 'stok') {
+            const totalUnit = this.products.reduce((a, b) => a + b.stok, 0);
+            this.reportModal = {
+              type: 'stok',
+              title: 'LAPORAN INVENTARIS & STOK BARANG',
+              periodeLabel: 'Posisi Stok Terkini (' + this.products.length + ' Jenis Barang)',
+              printedAt: nowStr,
+              stats: [
+                { label: 'Total Nilai Aset Stok', value: this.formatRupiah(this.totalNilaiStok) },
+                { label: 'Total Fisik Barang', value: totalUnit + ' Unit' },
+                { label: 'Perlu Restock (<=5)', value: (this.lowStockCount + this.outOfStockCount) + ' Barang' }
+              ],
+              headers: ['No', 'Barcode', 'Nama Barang', 'Kategori', 'Harga Satuan', 'Sisa Stok', 'Nilai Aset', 'Status'],
+              rows: this.products.map((p, idx) => [
+                idx + 1,
+                p.barcode || '-',
+                p.nama,
+                p.kategori,
+                this.formatRupiah(p.harga),
+                p.stok + ' ' + p.satuan,
+                this.formatRupiah(p.harga * p.stok),
+                p.stok === 0 ? 'HABIS' : (p.stok <= 5 ? 'MENIPIS' : 'AMAN')
+              ])
+            };
+          }
+        },
+
+        printReport() {
+          document.body.classList.remove('print-mode-receipt');
+          document.body.classList.add('print-mode-report');
+          window.print();
+        },
+
+        copyReportText() {
+          if (!this.reportModal) return;
+          let text = `*${this.reportModal.title}*\n`;
+          text += `${this.config.namaToko}\n`;
+          text += `Periode: ${this.reportModal.periodeLabel}\n`;
+          text += `==============================\n`;
+          this.reportModal.stats.forEach(s => {
+            text += `${s.label}: ${s.value}\n`;
+          });
+          text += `==============================\n`;
+          this.reportModal.rows.forEach(r => {
+            text += r.join(' | ') + '\n';
+          });
+          const el = document.createElement('textarea');
+          el.value = text;
+          document.body.appendChild(el);
+          el.select();
+          document.execCommand('copy');
+          document.body.removeChild(el);
+          this.showToast('Ringkasan laporan berhasil disalin!');
+        },
+
+        copyReceiptText() {
+          if (!this.lastReceipt?.pesanWA) return;
+          const el = document.createElement('textarea');
+          el.value = this.lastReceipt.pesanWA;
+          document.body.appendChild(el);
+          el.select();
+          document.execCommand('copy');
+          document.body.removeChild(el);
+          this.showToast('Teks struk berhasil disalin!');
+        },
+
+        reprintOrder(ord) {
+          const teks = ord.struk || `=== STRUK PESANAN ===\n${this.config.namaToko}\nNo. Order: ${ord.id}\nPelanggan: ${ord.nama}\nMetode: ${ord.metodeKirim}\nAlamat: ${ord.alamat}\n---------------------\n${ord.ringkasan}\n---------------------\nTOTAL: ${this.formatRupiah(ord.total)}`;
+          this.lastReceipt = { title: 'Cetak Ulang Struk (' + ord.id + ')', pesanWA: teks };
+        },
+
+        getItemQty(id) {
+          const item = this.cart.find(c => c.id === id);
+          return item ? item.qty : 0;
+        },
+
+        addToCart(item) {
+          if (item.stok <= 0) return;
+          this.cart.push({ ...item, qty: 1 });
+        },
+
+        updateQty(id, delta) {
+          const idx = this.cart.findIndex(c => c.id === id);
+          if (idx === -1) return;
+          const next = this.cart[idx].qty + delta;
+          if (next <= 0) {
+            this.cart.splice(idx, 1);
+          } else if (next <= this.cart[idx].stok) {
+            this.cart[idx].qty = next;
+          }
+        },
+
+        get totalQty() {
+          return this.cart.reduce((acc, i) => acc + i.qty, 0);
+        },
+
+        get totalHarga() {
+          return this.cart.reduce((acc, i) => acc + (i.harga * i.qty), 0);
+        },
+
+        get totalOmzet() {
+          return this.orders.reduce((acc, o) => acc + o.total, 0);
+        },
+
+        formatRupiah(num) {
+          return 'Rp ' + Number(num).toLocaleString('id-ID');
+        },
+
+        submitCheckout() {
+          if (!this.form.nama.trim() || !this.form.wa.trim()) {
+            this.showToast('Mohon lengkapi Nama Pemesan dan Nomor WhatsApp.');
+            return;
+          }
+          if (this.form.metodeKirim === 'Diantar ke Rumah' && !this.form.alamat.trim()) {
+            this.showToast('Mohon isi Alamat Lengkap untuk pengantaran.');
+            return;
+          }
+
+          // Kurangi stok produk
+          this.cart.forEach(c => {
+            const prod = this.products.find(p => p.id === c.id);
+            if (prod) prod.stok -= c.qty;
+          });
+
+          const idOrder = 'ORD-' + Math.floor(1000 + Math.random() * 9000);
+          const now = new Date();
+          const tanggalStr = now.toISOString().slice(0, 10);
+          const jamStr = now.toTimeString().slice(0, 5);
+          const alamatFix = this.form.metodeKirim === 'Ambil di Toko' ? 'Ambil di Toko' : this.form.alamat;
+          const ringkasan = this.cart.map(i => `${i.nama} (${i.qty}x)`).join(', ');
+
+          // Susun teks WhatsApp
+          let pesanWA = `*PESANAN BARU - ${this.config.namaToko}*\n`;
+          pesanWA += `No. Order: *${idOrder}*\n`;
+          pesanWA += `Nama: ${this.form.nama}\n`;
+          pesanWA += `No. WA: ${this.form.wa}\n`;
+          pesanWA += `Pengiriman: ${this.form.metodeKirim}\n`;
+          if (this.form.metodeKirim === 'Diantar ke Rumah') {
+            pesanWA += `Alamat: ${alamatFix}\n`;
+          }
+          pesanWA += `Pembayaran: ${this.form.metodeBayar}\n\n`;
+          pesanWA += `*Daftar Belanja:*\n`;
+          this.cart.forEach((item, idx) => {
+            pesanWA += `${idx + 1}. ${item.nama} (${item.qty} ${item.satuan}) = ${this.formatRupiah(item.harga * item.qty)}\n`;
+          });
+          pesanWA += `\n*TOTAL: ${this.formatRupiah(this.totalHarga)}*`;
+
+          // Simpan ke riwayat pesanan admin
+          const newOrderObj = {
+            id: idOrder,
+            tanggal: tanggalStr,
+            jam: jamStr,
+            sumber: 'Online',
+            totalQty: this.totalQty,
+            nama: this.form.nama,
+            wa: this.form.wa,
+            metodeKirim: this.form.metodeKirim,
+            alamat: alamatFix,
+            ringkasan: ringkasan,
+            total: this.totalHarga,
+            status: 'Menunggu Proses',
+            struk: pesanWA
+          };
+          if (!db) this.orders.unshift(newOrderObj);
+
+          // Catat ke log barang terjual
+          const newSoldLogs = this.cart.map((item, idx) => ({
+            uid: idOrder + '-' + idx + '-' + Date.now(),
+            prodId: item.id,
+            orderId: idOrder,
+            tanggal: tanggalStr,
+            jam: jamStr,
+            sumber: 'Online',
+            pelanggan: this.form.nama,
+            nama: item.nama,
+            satuan: item.satuan,
+            qty: item.qty,
+            harga: item.harga,
+            subtotal: item.harga * item.qty
+          }));
+          if (!db) newSoldLogs.forEach(log => this.soldItemsLog.unshift(log));
+
+          this.saveTransactionToFirebase(newOrderObj, newSoldLogs);
+
+          this.lastReceipt = { title: 'Pesanan Online Dicatat!', pesanWA };
+          this.cart = [];
+          this.openCart = false;
+        },
+
+        generateBarcode() {
+          const randomDigits = Math.floor(100000000 + Math.random() * 900000000);
+          this.newProd.barcode = '899' + randomDigits;
+          this.showToast('Kode barcode otomatis dibuat');
+        },
+
+        playBeep() {
+          try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(1200, ctx.currentTime);
+            gain.gain.setValueAtTime(0.15, ctx.currentTime);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.12);
+          } catch (e) {}
+        },
+
+        async openBarcodeModal(target = 'admin') {
+          this.scanTarget = target;
+          this.scannerError = '';
+          this.manualScanInput = '';
+          this.torchOn = false;
+          this.torchSupported = false;
+          this.scannerModalOpen = true;
+
+          await this.$nextTick();
+
+          // Cek apakah berjalan di konteks aman (HTTPS / localhost)
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            this.scannerError = 'Browser atau jendela pratinjau memblokir akses video langsung.';
+            return;
+          }
+
+          try {
+            // Langsung panggil kamera belakang tanpa menunggu getCameras() agar tidak terblokir
+            await this.startCameraStream({ facingMode: "environment" });
+
+            // Ambil daftar kamera di latar belakang untuk tombol Ganti Kamera
+            Html5Qrcode.getCameras().then(devices => {
+              if (devices && devices.length > 0) {
+                this.cameras = devices;
+                const backIdx = devices.findIndex(d => /back|rear|environment/i.test(d.label));
+                this.currentCameraIdx = backIdx !== -1 ? backIdx : 0;
+              }
+            }).catch(() => {});
+          } catch (err) {
+            // Fallback ke kamera default apa saja (misal webcam laptop)
+            try {
+              await this.startCameraStream({ facingMode: "user" });
+            } catch (err2) {
+              this.scannerError = 'Akses kamera langsung dibatasi oleh browser/pratinjau (' + (err2.name || 'NotAllowedError') + ').';
+            }
+          }
+        },
+
+        async startCameraStream(cameraConfig) {
+          if (this.html5QrCode) {
+            try {
+              if (this.html5QrCode.isScanning) await this.html5QrCode.stop();
+              this.html5QrCode.clear();
+            } catch (e) {}
+          }
+
+          this.html5QrCode = new Html5Qrcode("barcode-reader", {
+            formatsToSupport: [
+              Html5QrcodeSupportedFormats.EAN_13,
+              Html5QrcodeSupportedFormats.EAN_8,
+              Html5QrcodeSupportedFormats.UPC_A,
+              Html5QrcodeSupportedFormats.UPC_E,
+              Html5QrcodeSupportedFormats.CODE_128,
+              Html5QrcodeSupportedFormats.CODE_39,
+              Html5QrcodeSupportedFormats.QR_CODE
+            ],
+            useBarCodeDetectorIfSupported: true,
+            verbose: false
+          });
+
+          const config = {
+            fps: 15,
+            qrbox: (viewfinderWidth, viewfinderHeight) => {
+              const width = Math.min(280, Math.floor(viewfinderWidth * 0.85));
+              const height = Math.min(150, Math.floor(viewfinderHeight * 0.55));
+              return { width, height };
+            }
+          };
+
+          await this.html5QrCode.start(
+            cameraConfig,
+            config,
+            (decodedText) => this.handleDecodedBarcode(decodedText),
+            () => {}
+          );
+
+          this.scannerError = '';
+
+          // Cek dukungan lampu senter (Torch)
+          try {
+            const capabilities = this.html5QrCode.getRunningTrackCameraCapabilities();
+            this.torchSupported = capabilities && capabilities.torchFeature().isSupported();
+          } catch (e) {
+            this.torchSupported = false;
+          }
+        },
+
+        async switchCamera() {
+          if (this.cameras.length < 2) return;
+          this.torchOn = false;
+          this.currentCameraIdx = (this.currentCameraIdx + 1) % this.cameras.length;
+          await this.startCameraStream(this.cameras[this.currentCameraIdx].id);
+          this.showToast('Kamera diganti: ' + (this.cameras[this.currentCameraIdx].label || 'Kamera ' + (this.currentCameraIdx + 1)));
+        },
+
+        async toggleTorch() {
+          if (!this.html5QrCode || !this.torchSupported) return;
+          try {
+            const nextState = !this.torchOn;
+            await this.html5QrCode.applyVideoConstraints({
+              advanced: [{ torch: nextState }]
+            });
+            this.torchOn = nextState;
+          } catch (e) {
+            this.showToast('Gagal menyalakan lampu senter');
+          }
+        },
+
+        async scanFromImage(event) {
+          const file = event.target.files[0];
+          if (!file) return;
+          this.showToast('Memproses gambar barcode...');
+          try {
+            if (this.html5QrCode && this.html5QrCode.isScanning) {
+              await this.html5QrCode.stop();
+            }
+
+            // Coba gunakan Native BarcodeDetector terlebih dahulu jika tersedia di browser
+            if ('BarcodeDetector' in window) {
+              try {
+                const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code'] });
+                const imgBitmap = await createImageBitmap(file);
+                const barcodes = await detector.detect(imgBitmap);
+                if (barcodes.length > 0) {
+                  this.handleDecodedBarcode(barcodes[0].rawValue);
+                  event.target.value = '';
+                  return;
+                }
+              } catch (nativeErr) {}
+            }
+
+            // Fallback ke Html5Qrcode scanFile
+            const fileScanner = new Html5Qrcode("barcode-reader");
+            const decodedText = await fileScanner.scanFile(file, false);
+            this.handleDecodedBarcode(decodedText);
+          } catch (err) {
+            this.showToast('Barcode tidak terbaca. Pastikan garis barcode terlihat jelas dan tidak buram.');
+            if (this.cameras.length > 0) {
+              this.startCameraStream(this.cameras[this.currentCameraIdx].id).catch(() => {});
+            }
+          }
+          event.target.value = '';
+        },
+
+        handleDecodedBarcode(code) {
+          const cleanCode = (code || '').trim();
+          if (!cleanCode) return;
+          this.playBeep();
+
+          if (this.scanTarget === 'admin') {
+            const existing = this.products.find(p => p.barcode === cleanCode);
+            this.newProd.barcode = cleanCode;
+            if (existing) {
+              this.showToast(`Perhatian: Barcode ini milik "${existing.nama}"`);
+            } else {
+              this.showToast('Barcode berhasil dipindai: ' + cleanCode);
+            }
+          } else if (this.scanTarget === 'edit' && this.editingProd) {
+            this.editingProd.barcode = cleanCode;
+            this.showToast('Barcode diperbarui: ' + cleanCode);
+          } else if (this.scanTarget === 'pos') {
+            const found = this.products.find(p => p.barcode === cleanCode);
+            if (found) {
+              this.addToPosCart(found);
+              this.showToast(`+1 ${found.nama} masuk transaksi kasir`);
+            } else {
+              this.posSearch = cleanCode;
+              this.showToast('Barcode ' + cleanCode + ' tidak ditemukan');
+            }
+          } else {
+            // Mode Toko: Cari barang & otomatis masukkan keranjang jika ketemu
+            const found = this.products.find(p => p.barcode === cleanCode);
+            if (found) {
+              if (found.stok > 0) {
+                this.addToCart(found);
+                this.showToast(`+1 ${found.nama} masuk keranjang`);
+              } else {
+                this.search = cleanCode;
+                this.showToast(`Stok ${found.nama} sedang habis`);
+              }
+            } else {
+              this.search = cleanCode;
+              this.showToast('Kode ' + cleanCode + ' belum ada di katalog');
+            }
+          }
+          this.closeBarcodeModal();
+        },
+
+        async closeBarcodeModal() {
+          if (this.html5QrCode) {
+            try {
+              if (this.html5QrCode.isScanning) {
+                await this.html5QrCode.stop();
+              }
+              this.html5QrCode.clear();
+            } catch (e) {}
+          }
+          this.torchOn = false;
+          this.scannerModalOpen = false;
+        },
+
+        addNewProduct() {
+          if (!this.newProd.nama || !this.newProd.harga || !this.newProd.stok) {
+            this.showToast('Lengkapi nama, harga, dan stok barang.');
+            return;
+          }
+          if (this.newProd.barcode && this.products.some(p => p.barcode === this.newProd.barcode.trim())) {
+            this.showToast('Kode barcode sudah terdaftar pada barang lain!');
+            return;
+          }
+          const createdProd = {
+            id: 'P' + Date.now().toString().slice(-5),
+            barcode: this.newProd.barcode.trim(),
+            nama: this.newProd.nama,
+            kategori: this.newProd.kategori,
+            satuan: 'Pcs',
+            harga: Number(this.newProd.harga),
+            stok: Number(this.newProd.stok),
+            ikon: '📦',
+            gambar: (this.newProd.gambar || '').trim()
+          };
+          if (!db) this.products.unshift(createdProd);
+          this.syncProductRow(createdProd, true);
+          this.newProd = { barcode: '', nama: '', kategori: 'Sembako', harga: '', stok: '', gambar: '' };
+          this.showToast('Barang baru berhasil ditambahkan ke katalog!');
+        },
+
+        handleProductImageUpload(event, target) {
+          const file = event.target.files[0];
+          if (!file) return;
+
+          const reader = new FileReader();
+          reader.onload = (e) => {
+            const img = new Image();
+            img.onload = () => {
+              // Kompres ukuran gambar otomatis agar ringan & cepat dimuat
+              const canvas = document.createElement('canvas');
+              const maxDim = 480;
+              let w = img.width;
+              let h = img.height;
+              if (w > h && w > maxDim) {
+                h = Math.round((h * maxDim) / w);
+                w = maxDim;
+              } else if (h > maxDim) {
+                w = Math.round((w * maxDim) / h);
+                h = maxDim;
+              }
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(img, 0, 0, w, h);
+              const compressedUrl = canvas.toDataURL('image/jpeg', 0.78);
+
+              if (target === 'new') {
+                this.newProd.gambar = compressedUrl;
+              } else if (target === 'edit' && this.editingProd) {
+                this.editingProd.gambar = compressedUrl;
+              }
+              this.showToast('Foto barang berhasil dipasang!');
+            };
+            img.src = e.target.result;
+          };
+          reader.readAsDataURL(file);
+          event.target.value = '';
+        },
+
+        openEditModal(prod) {
+          this.editingProd = { ...prod };
+          this.editModalOpen = true;
+        },
+
+        saveEditedProduct() {
+          if (!this.editingProd.nama.trim() || this.editingProd.harga === '' || this.editingProd.stok === '') {
+            this.showToast('Nama barang, harga, dan stok wajib diisi.');
+            return;
+          }
+          const cleanBarcode = (this.editingProd.barcode || '').trim();
+          if (cleanBarcode && this.products.some(p => p.id !== this.editingProd.id && p.barcode === cleanBarcode)) {
+            this.showToast('Kode barcode sudah digunakan oleh barang lain!');
+            return;
+          }
+          const idx = this.products.findIndex(p => p.id === this.editingProd.id);
+          if (idx !== -1) {
+            const updatedObj = {
+              ...this.editingProd,
+              barcode: cleanBarcode,
+              nama: this.editingProd.nama.trim(),
+              satuan: (this.editingProd.satuan || 'Pcs').trim(),
+              harga: Number(this.editingProd.harga),
+              stok: Math.max(0, Number(this.editingProd.stok)),
+              gambar: (this.editingProd.gambar || '').trim()
+            };
+            this.products[idx] = updatedObj;
+            // Sinkronkan harga/nama jika barang sedang ada di keranjang belanja
+            const cartIdx = this.cart.findIndex(c => c.id === this.editingProd.id);
+            if (cartIdx !== -1) {
+              this.cart[cartIdx].nama = updatedObj.nama;
+              this.cart[cartIdx].harga = updatedObj.harga;
+              this.cart[cartIdx].stok = updatedObj.stok;
+            }
+            this.syncProductRow(updatedObj, false);
+          }
+          this.editModalOpen = false;
+          this.showToast('Perubahan barang & harga berhasil disimpan!');
+        },
+
+        async deleteProduct(id) {
+          this.products = this.products.filter(p => p.id !== id);
+          this.cart = this.cart.filter(c => c.id !== id);
+          this.editModalOpen = false;
+          if (db) {
+            this.syncing = true;
+            try {
+              await db.collection('produk').doc(id).delete();
+            } finally {
+              this.syncing = false;
+            }
+          }
+          this.showToast('Barang telah dihapus dari katalog.');
+        }
+      }
+    }
+  </script>
+</body>
+</html>
